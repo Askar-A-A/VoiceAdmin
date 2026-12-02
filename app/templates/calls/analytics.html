@@ -49,8 +49,8 @@
     </div>
     <div class="col-6 col-lg-4">
         <div class="card shadow-sm h-100"><div class="card-body">
-            <div class="text-muted small text-uppercase mb-1">Missed calls</div>
-            <div class="fs-3 fw-bold text-danger" id="kpiMissed">—</div>
+            <div class="text-muted small text-uppercase mb-1">Calls today</div>
+            <div class="fs-3 fw-bold text-success" id="kpiToday">—</div>
         </div></div>
     </div>
 </div>
@@ -151,7 +151,7 @@
         fetch(statsUrl + '?' + p.toString()).then((r) => r.json()).then((data) => {
             document.getElementById('kpiTotal').textContent = data.total_calls;
             document.getElementById('kpiUnique').textContent = data.unique_callers;
-            document.getElementById('kpiMissed').textContent = data.missed_percentage + '%';
+            document.getElementById('kpiToday').textContent = data.today_calls;
             renderDailyChart(data.daily);
         });
     }

@@ -1,3 +1,5 @@
+from datetime import date
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import func
@@ -13,10 +15,13 @@ router = APIRouter()
 
 
 @router.get("/")
-def home(user: User | None = Depends(get_current_user)):
+def home(request: Request, user: User | None = Depends(get_current_user)):
+    """Landing page for first-time visitors; signed-in users go straight to the dashboard."""
     if user:
         return RedirectResponse("/dashboard/", status_code=303)
-    return RedirectResponse("/accounts/login/", status_code=303)
+    return templates.TemplateResponse(
+        "home.html", {"request": request, "user": None, "year": date.today().year}
+    )
 
 
 @router.get("/dashboard/")

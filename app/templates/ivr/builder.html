@@ -46,6 +46,32 @@
     </div>
 </div>
 
+<div class="card shadow-sm mb-4">
+    <div class="card-body p-4">
+        <h6 class="text-muted text-uppercase small mb-3">Edit by phone</h6>
+        <form method="post" action="/phone-menu/admin-pin/" class="row g-2 align-items-end">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
+            <div class="col-md-7">
+                <label class="form-label">Admin PIN</label>
+                <input type="password" name="admin_pin" inputmode="numeric" pattern="\d{4,8}" maxlength="8"
+                       class="form-control" placeholder="{% if config.admin_pin %}PIN is set — enter a new one to change it{% else %}4–8 digits{% endif %}"
+                       autocomplete="new-password" required>
+            </div>
+            <div class="col-md-3">
+                <button type="submit" class="btn btn-primary">Save PIN</button>
+            </div>
+            <div class="col-12 mt-1">
+                <div class="form-text mt-0">
+                    {% if config.admin_pin %}PIN is set.{% else %}No PIN set yet.{% endif %}
+                    Call your number, press <strong>*</strong> during the main greeting, then enter this PIN and <strong>#</strong>
+                    to record greetings, add, change and delete menus, and listen to voice messages by phone.
+                    After 5 wrong PINs, phone access is locked for 15 minutes.
+                </div>
+            </div>
+        </form>
+    </div>
+</div>
+
 <div class="card shadow-sm">
     <div class="card-body p-4">
         <ul class="ivr-tree list-unstyled mb-0">

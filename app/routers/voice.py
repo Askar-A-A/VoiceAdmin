@@ -8,14 +8,15 @@ import re
 from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Request, Depends
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
 from app.db.session import get_db
 from app.models.ivr import Menu, IVRConfig, PLAYBACK_AND_RECORD, DIAL_OUT
 from app.models.voicemail import VoiceMessage
-from app.services import flexml
+from app.services import flexml, tts
+from app.services.prompts import t
 from app.services.carrierx import stream_from_carrierx, delete_from_carrierx
 from app.routers.calls import log_call, finish_call
 from app.models.user import User
@@ -114,6 +115,15 @@ def _record_xml(request: Request, menu: Menu, play_url: str | None = None, say_t
     )
 
 
+def admin_pin_prompt(request: Request, owner_id: int, attempt: int = 1, intro: str | None = None) -> str:
+    """Ask for the admin PIN; the answer goes to the phone-admin router (voice_admin.py)."""
+    action = _abs(request, f"/voice/admin/login/?{urlencode({'owner': owner_id, 'attempt': attempt})}")
+    return flexml.prompt(
+        t("enter_admin_pin"),
+        action, num_digits=8, finish_on_key="#", intro=intro,
+    )
+
+
 def _review_url(request: Request, menu: Menu, recording_sid: str) -> str:
     return _abs(request, f"/voice/menu/{menu.id}/review/?{urlencode({'recording': recording_sid})}")
 
@@ -142,7 +152,7 @@ async def incoming_call(request: Request, db: Session = Depends(get_db)):
         root = db.query(Menu).filter(Menu.owner_id == config.owner_id, Menu.parent_id.is_(None)).first()
         if root:
             return _xml(_render_menu(request, root))
-        return _xml(flexml.say("This number has no menu set up yet. Goodbye."))
+        return _xml(flexml.say(t("number_no_menu")))
 
     return _xml(flexml.gather_access_code(_abs(request, "/voice/access-code/")))
 
@@ -175,10 +185,10 @@ async def access_code(request: Request, db: Session = Depends(get_db)):
     digits = _param(params, "Digits")
     config = db.query(IVRConfig).filter(IVRConfig.access_code == digits).first()
     if not config:
-        return _xml(flexml.say("That access code was not recognized. Goodbye."))
+        return _xml(flexml.say(t("access_code_unknown")))
     root = db.query(Menu).filter(Menu.owner_id == config.owner_id, Menu.parent_id.is_(None)).first()
     if not root:
-        return _xml(flexml.say("This account has no menu set up yet. Goodbye."))
+        return _xml(flexml.say(t("account_no_menu")))
     return _xml(_render_menu(request, root))
 
 
@@ -186,9 +196,14 @@ async def access_code(request: Request, db: Session = Depends(get_db)):
 async def menu_input(request: Request, pk: int, db: Session = Depends(get_db)):
     menu = db.query(Menu).filter(Menu.id == pk).first()
     if not menu:
-        return _xml(flexml.say("Menu not found. Goodbye."))
+        return _xml(flexml.say(t("menu_not_found")))
     params = await _params(request)
     digit = _param(params, "Digits")
+
+    if digit == "*" and menu.is_root:
+        config = db.query(IVRConfig).filter(IVRConfig.owner_id == menu.owner_id).first()
+        if config and config.admin_pin:
+            return _xml(admin_pin_prompt(request, menu.owner_id))
 
     child = db.query(Menu).filter(Menu.parent_id == menu.id, Menu.key == digit).first()
     if child:
@@ -202,12 +217,13 @@ async def menu_input(request: Request, pk: int, db: Session = Depends(get_db)):
 async def menu_record(request: Request, pk: int, db: Session = Depends(get_db)):
     menu = db.query(Menu).filter(Menu.id == pk).first()
     if not menu:
-        return _xml(flexml.say("Menu not found. Goodbye."))
+        return _xml(flexml.say(t("menu_not_found")))
     params = await _params(request)
-    recording = _param(params, "RecordingSid")
+    # CarrierX sends the file id as RecordingFileSid (RecordingSid is the TwiML name).
+    recording = _param(params, "RecordingFileSid") or _param(params, "RecordingSid")
     duration = _param(params, "RecordingDuration")
-    if not recording:
-        return _xml(flexml.say("We did not receive your message. Goodbye."))
+    if not recording or _param(params, "RecordingStatus").lower() == "absent":
+        return _xml(flexml.say(t("message_not_received")))
     review = _xml(flexml.review_menu(_review_url(request, menu, recording)))
     _save_voicemail(db, menu, recording, _caller_number(params), duration)
     # Saved already, so a caller who just hangs up here still leaves the message.
@@ -254,7 +270,7 @@ async def menu_recording_saved(request: Request, pk: int, db: Session = Depends(
 async def menu_review(request: Request, pk: int, db: Session = Depends(get_db)):
     menu = db.query(Menu).filter(Menu.id == pk).first()
     if not menu:
-        return _xml(flexml.say("Menu not found. Goodbye."))
+        return _xml(flexml.say(t("menu_not_found")))
     params = await _params(request)
     digit = _param(params, "Digits")
     recording = _param(params, "recording")
@@ -272,9 +288,9 @@ async def menu_review(request: Request, pk: int, db: Session = Depends(get_db)):
             db.commit()
         return _xml(_record_xml(
             request, menu,
-            say_text="Your message was deleted. Please record your new message after the tone.",
+            say_text=t("message_deleted_rerecord"),
         ))
-    return _xml(flexml.say("Your message has been saved. Goodbye."))
+    return _xml(flexml.say(t("message_saved")))
 
 
 @router.api_route("/voice/play/{file_sid}/", methods=["GET", "HEAD"])
@@ -287,3 +303,12 @@ def voice_play(file_sid: str):
         media_type=r.headers.get("Content-Type", "audio/mpeg"),
         headers=_NO_CACHE,
     )
+
+
+@router.api_route("/voice/tts/{key}.mp3", methods=["GET", "HEAD"])
+def voice_tts(key: str):
+    """A prompt voiced by our own TTS (VOICE_LANGUAGE=ru); only already-generated files."""
+    path = tts.cached_file(key)
+    if not path:
+        return Response(status_code=404)
+    return FileResponse(path, media_type="audio/mpeg")

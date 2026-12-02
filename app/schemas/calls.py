@@ -30,7 +30,7 @@ class DailyPoint(BaseModel):
 class CallStats(BaseModel):
     total_calls: int
     unique_callers: int
-    missed_percentage: float
+    today_calls: int
     daily: list[DailyPoint]
 
 

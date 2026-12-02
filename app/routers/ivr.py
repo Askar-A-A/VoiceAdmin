@@ -1,10 +1,11 @@
 import random
+import re
 
 from fastapi import APIRouter, Depends, Form, Request, HTTPException
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
-from app.core.security import require_user
+from app.core.security import require_user, hash_password
 from app.core.templates import templates, flash
 from app.db.session import get_db
 from app.models.user import User
@@ -66,9 +67,30 @@ def ivr_builder(request: Request, user: User = Depends(require_user), db: Sessio
 @router.post("/phone-menu/phone-number/")
 def set_phone_number(request: Request, phone_number: str = Form(""), user: User = Depends(require_user), db: Session = Depends(get_db)):
     config = _get_config(db, user)
-    config.phone_number = (phone_number or "").strip()
+    phone_number = (phone_number or "").strip()
+    # Incoming calls are routed by number, so one number can belong to only one account.
+    digits = re.sub(r"\D", "", phone_number)[-10:]
+    if digits:
+        others = db.query(IVRConfig).filter(IVRConfig.owner_id != user.id, IVRConfig.phone_number != "").all()
+        if any(re.sub(r"\D", "", c.phone_number)[-10:] == digits for c in others):
+            flash(request, "This phone number is already used by another account.", "danger")
+            return RedirectResponse("/phone-menu/", status_code=303)
+    config.phone_number = phone_number
     db.commit()
     flash(request, "Phone number saved.")
+    return RedirectResponse("/phone-menu/", status_code=303)
+
+
+@router.post("/phone-menu/admin-pin/")
+def set_admin_pin(request: Request, admin_pin: str = Form(""), user: User = Depends(require_user), db: Session = Depends(get_db)):
+    admin_pin = admin_pin.strip()
+    if not re.fullmatch(r"\d{4,8}", admin_pin):
+        flash(request, "The admin PIN must be 4 to 8 digits.", "danger")
+        return RedirectResponse("/phone-menu/", status_code=303)
+    config = _get_config(db, user)
+    config.admin_pin = hash_password(admin_pin)
+    db.commit()
+    flash(request, "Admin PIN saved.")
     return RedirectResponse("/phone-menu/", status_code=303)
 
 
@@ -94,6 +116,9 @@ def _validate(db, user, *, name, key, menu_type, dial_out_number, parent_id, is_
             clash = clash.filter(Menu.id != exclude_id)
         if clash.first():
             errors["key"] = f'Key "{key}" is already used in this menu.'
+        parent = db.query(Menu).filter(Menu.id == parent_id).first()
+        if key == "*" and parent and parent.is_root:
+            errors["key"] = 'Key "*" on the main menu is reserved for admin access by phone.'
     if menu_type == DIAL_OUT and not dial_out_number.strip():
         errors["dial_out_number"] = "A phone number is required for dial-out menus."
     return errors

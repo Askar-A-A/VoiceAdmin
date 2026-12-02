@@ -8,3 +8,4 @@ venv/
 CLAUDE.md
 ngrok.exe
 conspect.txt
+.tts_cache/

@@ -100,8 +100,8 @@ def build_stats(db: Session, params, restrict_to_number: str) -> dict:
     conds = _conditions(params, restrict_to_number)
     total = db.query(func.count(CallLog.id)).filter(*conds).scalar() or 0
     unique = db.query(func.count(func.distinct(CallLog.caller_phone_number))).filter(*conds).scalar() or 0
-    missed = db.query(func.count(CallLog.id)).filter(*conds, CallLog.status == MISSED).scalar() or 0
-    missed_pct = (missed / total * 100) if total else 0
+    today = db.query(func.count(CallLog.id)).filter(*conds, func.date(CallLog.created_at) == func.current_date()).scalar() or 0
+
 
     if group == "hour":
         day = func.date_trunc('hour', CallLog.created_at)
@@ -119,7 +119,7 @@ def build_stats(db: Session, params, restrict_to_number: str) -> dict:
     return {
         "total_calls": total,
         "unique_callers": unique,
-        "missed_percentage": round(missed_pct, 1),
+        "today_calls": today,
         "daily": daily,
     }
 

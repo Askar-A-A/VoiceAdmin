@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from sqlalchemy import (
-    String, DateTime, ForeignKey, UniqueConstraint, func,
+    String, Integer, DateTime, ForeignKey, UniqueConstraint, func,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,6 +33,11 @@ class IVRConfig(Base):
     )
     access_code: Mapped[str] = mapped_column(String(10), unique=True)
     phone_number: Mapped[str] = mapped_column(String(20), default="")
+    # bcrypt hash of the PIN for editing the menu by phone (press * on the main menu).
+    admin_pin: Mapped[str] = mapped_column(String(255), default="")
+    # Wrong PINs are counted here, not in the call URL, which anyone could reset.
+    admin_failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    admin_locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()
     )
